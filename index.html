@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#14532d">
+<title>OA 設備盤點</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 "Microsoft JhengHei","PingFang TC",sans-serif;background:#f3f5f4;color:#1c2521}
+header{background:#14532d;color:#fff;padding:12px 16px;position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0}
+#sum{font-size:14px;opacity:.95}
+.bar{height:6px;background:#ffffff40;border-radius:3px;margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#86efac}
+main{padding:12px;max-width:640px;margin:auto;padding-bottom:40px}
+button,input,select{font:inherit;min-height:44px;border-radius:8px;border:1px solid #b8c4bd;background:#fff;color:inherit;padding:8px 12px}
+button.p{background:#15803d;color:#fff;border-color:#15803d;font-weight:bold}
+button:disabled{opacity:.45}
+.row{display:flex;gap:8px;margin:8px 0}
+.row>*{flex:1;min-width:0}
+.row>.s{flex:0 0 auto}
+.card{background:#fff;border:1px solid #dbe2de;border-radius:10px;padding:12px;margin:8px 0}
+#cam{position:relative;background:#000;border-radius:10px;overflow:hidden;margin:8px 0}
+#cam video{display:block;width:100%;height:42vh;object-fit:cover}
+#cam:after{content:"";position:absolute;left:8%;right:8%;top:50%;border-top:2px solid #f87171}
+#res{border-left:6px solid #94a3a0}
+#res.ok{border-left-color:#16a34a;background:#f0fdf4}
+#res.dup{border-left-color:#d97706;background:#fffbeb}
+#res.no{border-left-color:#dc2626;background:#fef2f2}
+.big{font-size:18px;font-weight:bold;overflow-wrap:anywhere}
+.sub{font-size:14px;color:#54625b;overflow-wrap:anywhere}
+.item{display:block;width:100%;text-align:left;margin:6px 0}
+.tag{float:right;font-size:13px;padding:1px 8px;border-radius:10px;background:#e5e7eb}
+.tag.ok{background:#bbf7d0}.tag.no{background:#fecaca}
+.tabs button.on{background:#14532d;color:#fff}
+.tabs button{padding:6px 2px;font-size:14px}
+dialog{border:0;border-radius:12px;width:min(92vw,480px);padding:16px}
+dialog::backdrop{background:#0008}
+dialog label{display:block;margin-top:10px;font-size:14px}
+dialog select,dialog input{width:100%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>OA 設備盤點 <small>v0.1</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<main>
+<input type="file" id="file" accept=".xlsx" hidden>
+<section id="empty" class="card"><div class="big">先匯入盤點清單</div><p class="sub">選擇盤點 Excel（要有「固定資產編號」欄）。資料只存在這支手機，不會上傳；進貨成本不會匯入。</p><button class="p" id="imp1">選擇 Excel</button></section>
+<section id="app" hidden>
+<div id="cam" hidden><video id="v" playsinline muted></video></div>
+<div class="row"><button class="p" id="scan">開始掃描</button></div>
+<form class="row" id="manual"><input id="code" autocomplete="off" autocapitalize="characters" placeholder="條碼掃不到：輸入編號" aria-label="固定資產編號"><button class="s">盤點</button></form>
+<div id="res" class="card" role="status"><span class="sub">對準條碼，或輸入編號</span></div>
+<div class="row tabs" id="tabs"></div>
+<div class="row"><select id="sheet" aria-label="工作表"></select><input id="q" type="search" placeholder="搜尋" aria-label="搜尋"></div>
+<div id="list"></div>
+<div class="row"><button class="p" id="exp">匯出 Excel</button><button id="imp2">重新匯入</button></div>
+</section>
+</main>
+<dialog id="dlg"></dialog>
+<script src="xlsx-populate.min.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), KEY='oa-inventory-v1';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>String(s??'').normalize('NFKC').toUpperCase().replace(/[\s*-]/g,'');
+let S={file:'',items:[],done:{},extra:{}}, tab='todo', stream=null, timer=0, last='', lastAt=0, audio=null;
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items)S=x}catch(e){}
+let map=new Map();
+const index=()=>{map=new Map(S.items.map(i=>[i.no,i]))};
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert('存檔失敗，請先匯出 Excel：'+e.message);return false}}
+const now=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
+function beep(ok){try{audio=audio||new (window.AudioContext||webkitAudioContext)();audio.resume();const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=ok?1200:320;g.gain.value=.15;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+(ok?.12:.35))}catch(e){}if(navigator.vibrate)navigator.vibrate(ok?80:[120,80,120])}
+
+/* 匯入 */
+const txt=v=>v==null?'':typeof v==='object'?(v.text?String(v.text()):''):String(v).trim();
+async function readList(buf){
+  const wb=await XlsxPopulate.fromDataAsync(buf), items=[], seen=new Map(), dup=[], locs=new Set();
+  for(const sh of wb.sheets()){
+    const u=sh.usedRange(); if(!u)continue; const rows=u.value(); let h=-1;
+    for(let r=0;r<Math.min(rows.length,10);r++)if(rows[r].some(c=>txt(c).replace(/\s/g,'')==='固定資產編號')&&rows[r].some(c=>/保管人/.test(txt(c)))){h=r;break}
+    if(h<0)continue;
+    const H=rows[h].map(c=>txt(c).replace(/\s/g,'')), col=f=>H.findIndex(f);
+    const c={no:col(x=>x==='固定資產編號'),name:col(x=>x==='品名'),spec:col(x=>x==='規格內容'),sn:col(x=>x==='產品序號'),unit:col(x=>/單位別/.test(x)),who:col(x=>/保管人$/.test(x)),note:col(x=>x==='備註')};
+    const lc=H.map((x,i)=>[(x.match(/^設備放置(.+)$/)||[])[1],i]).filter(a=>a[0]);lc.forEach(a=>locs.add(a[0]));
+    for(const r of rows.slice(h+1)){
+      const g=k=>c[k]<0?'':txt(r[c[k]]), no=norm(g('no')); if(!no)continue;
+      if(seen.has(no)){dup.push(no);continue} seen.set(no,1);
+      items.push({no,name:g('name'),spec:g('spec'),sn:g('sn'),unit:g('unit'),who:g('who'),note:g('note'),loc:lc.filter(([,i])=>i>=0&&txt(r[i])).map(([l])=>l).join('、'),sheet:sh.name()});
+    }
+  }
+  return {items,dup,locs:[...locs]};
+}
+$('imp1').onclick=()=>$('file').click();
+$('imp2').onclick=()=>{const n=Object.keys(S.done).length+Object.keys(S.extra).length;if(!n||confirm(`目前有 ${n} 筆盤點紀錄，重新匯入會全部清掉。\n請先匯出 Excel。確定要重新匯入？`))$('file').click()};
+$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const {items,dup,locs}=await readList(await f.arrayBuffer());
+    if(!items.length)return alert('這個 Excel 找不到「固定資產編號」和「保管人」欄位，沒有匯入。');
+    S={file:f.name,items,locs,done:{},extra:{}};index();save();fillSheets();render();
+    alert(`已匯入 ${items.length} 筆`+(dup.length?`\n重複編號只留第一筆：${dup.join('、')}`:''));
+  }catch(err){alert('讀不到這個 Excel（有密碼的檔案要先解除）：'+err.message)}};
+
+/* 盤點 */
+function show(cls,title,it,extra=''){const r=$('res');r.className='card '+cls;r.innerHTML=`<div class="big">${esc(title)}</div>`+(it?`<div>${esc(it.no)}　${esc(it.name)}</div><div class="sub">${esc([it.spec,it.who,it.loc,it.note].filter(Boolean).join('｜'))}</div>`:'')+extra}
+function hit(raw,how){
+  const no=norm(raw); if(!no)return; const it=map.get(no);
+  if(it){
+    if(S.done[no]){beep(false);show('dup','已經盤過：'+S.done[no].at,it)}
+    else{S.done[no]={at:now(),how,loc:it.loc,note:''};if(!save()){delete S.done[no];return}beep(true);show('ok','✓ 已盤點',it)}
+    const b=document.createElement('button');b.textContent='改地點／備註';b.onclick=()=>detail(no);$('res').append(b);
+  }else{
+    beep(false); const sn=S.items.filter(i=>i.sn&&norm(i.sn)===no);
+    if(S.extra[no]){show('dup','清單沒有（已記錄過）：'+no)}
+    else if(sn.length===1){show('no','這是產品序號，請改掃財產編號',sn[0])}
+    else{show('no','清單沒有：'+no);const b=document.createElement('button');b.textContent='記錄到「清單沒有」';b.onclick=()=>{S.extra[no]={at:now(),how,loc:'',note:''};save();render();detail(no)};$('res').append(b)}
+  }
+  render();
+}
+$('manual').onsubmit=e=>{e.preventDefault();hit($('code').value,'手動');$('code').value=''};
+
+/* 相機 */
+async function start(){
+  if(!window.isSecureContext||!navigator.mediaDevices)return alert('相機要用 https 網址開啟才能使用。可以先手動輸入編號。');
+  if(!('BarcodeDetector' in window))return alert('這個瀏覽器沒有內建條碼辨識，目前請用 Android 的 Chrome，或手動輸入編號。');
+  try{
+    const have=await BarcodeDetector.getSupportedFormats(), want=['code_128','code_39','code_93','codabar','ean_13','itf','qr_code','data_matrix'].filter(f=>have.includes(f));
+    if(!want.length)return alert('這支手機目前無法辨識條碼，請手動輸入編號。');
+    const det=new BarcodeDetector({formats:want});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    $('v').srcObject=stream;$('cam').hidden=false;await $('v').play();$('scan').textContent='停止掃描';
+    const tick=async()=>{if(!stream)return;try{if(!$('dlg').open){const r=await det.detect($('v'));
+      /* 畫面同時有兩個條碼時不猜，請使用者靠近一個 */
+      const codes=[...new Set(r.map(x=>norm(x.rawValue)).filter(Boolean))], known=codes.filter(c=>map.has(c)), c=known.length===1?known[0]:codes.length===1?codes[0]:'';
+      if(c){if(c!==last||Date.now()-lastAt>4000)hit(c,'掃描');last=c;lastAt=Date.now()}
+    }}catch(e){}timer=setTimeout(tick,150)};tick();
+  }catch(e){stop();alert('相機打不開：'+(e.name==='NotAllowedError'?'請允許使用相機':e.message))}
+}
+function stop(){clearTimeout(timer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('cam').hidden=true;$('scan').textContent='開始掃描'}
+$('scan').onclick=()=>stream?stop():start();
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)stop()});
+
+/* 清單 */
+function fillSheets(){$('sheet').innerHTML='<option value="">全部工作表</option>'+[...new Set(S.items.map(i=>i.sheet))].map(s=>`<option>${esc(s)}</option>`).join('')}
+function render(){
+  const has=S.items.length>0;$('empty').hidden=has;$('app').hidden=!has;if(!has)return;
+  const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra);
+  $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}　清單沒有 ${x.length}`;$('pct').style.width=(n/t*100)+'%';
+  $('tabs').innerHTML=[['todo','未盤點',t-n],['done','已盤點',n],['extra','清單沒有',x.length]].map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
+  const q=$('q').value.trim().toUpperCase(),sh=$('sheet').value;
+  let L=tab==='extra'?x.map(no=>({no,name:'清單沒有'})):S.items.filter(i=>!!S.done[i.no]===(tab==='done')&&(!sh||i.sheet===sh));
+  if(q)L=L.filter(i=>[i.no,i.name,i.spec,i.sn,i.who,i.loc,i.note].join(' ').toUpperCase().includes(q));
+  $('list').innerHTML=L.map(i=>{const d=S.done[i.no]||S.extra[i.no];return `<button class="item" data-n="${esc(i.no)}"><span class="tag ${tab==='extra'?'no':d?'ok':''}">${esc((d?d.loc:i.loc)||'無地點')}</span><b>${esc(i.no)}</b> ${esc(i.name)}<div class="sub">${esc([i.who,i.note,d&&d.at,d&&d.note].filter(Boolean).join('｜'))}</div></button>`}).join('')||'<p class="sub">沒有資料</p>';
+}
+$('tabs').onclick=e=>{const b=e.target.closest('[data-t]');if(b){tab=b.dataset.t;render()}};
+$('list').onclick=e=>{const b=e.target.closest('[data-n]');if(b)detail(b.dataset.n)};
+$('q').oninput=$('sheet').onchange=render;
+function detail(no){
+  const it=map.get(no)||{no,name:'清單沒有'},d=S.done[no]||S.extra[no],D=$('dlg');
+  const opts=[...new Set(['',...(d&&d.loc?[d.loc]:[]),...(S.locs||[])])];
+  D.innerHTML=`<div class="big">${esc(no)}</div><div>${esc(it.name)}</div><div class="sub">${[['規格',it.spec],['序號',it.sn],['單位',it.unit],['保管人',it.who],['清單地點',it.loc],['清單備註',it.note]].filter(a=>a[1]).map(a=>a[0]+'：'+esc(a[1])).join('<br>')}</div>`+
+   (d?`<label>盤點地點<select id="dl">${opts.map(o=>`<option value="${esc(o)}" ${o===d.loc?'selected':''}>${esc(o||'（未填）')}</option>`).join('')}</select></label><label>盤點備註<input id="dn" value="${esc(d.note)}"></label><div class="row"><button class="p" id="ds">儲存</button><button id="du">取消這筆盤點</button></div>`:`<div class="row"><button class="p" id="dm">手動標成已盤點</button></div>`)+`<div class="row"><button id="dc">關閉</button></div>`;
+  $('dc').onclick=()=>D.close();
+  if(d){$('ds').onclick=()=>{d.loc=$('dl').value;d.note=$('dn').value.trim();save();D.close();render()};
+    $('du').onclick=()=>{if(!confirm('取消 '+no+' 的盤點紀錄？'))return;delete S.done[no];delete S.extra[no];save();D.close();$('res').className='card';$('res').textContent='已取消 '+no;render()}}
+  else $('dm').onclick=()=>{D.close();hit(no,'手動')};
+  if(!D.open)D.showModal();
+}
+
+/* 匯出 */
+async function build(){
+  const wb=await XlsxPopulate.fromBlankAsync();
+  const base=i=>[i.no,i.name,i.spec,i.sn,i.unit,i.who,i.loc], bh=['固定資產編號','品名','規格內容','產品序號','保管單位別','設備保管人','清單地點'];
+  const A=S.items.filter(i=>S.done[i.no]).map(i=>{const d=S.done[i.no];return [...base(i),d.loc,!i.loc&&d.loc?'清單沒填地點':d.loc!==i.loc?'地點不同':'',d.at,d.how,i.note,d.note,i.sheet]});
+  const B=S.items.filter(i=>!S.done[i.no]).map(i=>[...base(i),i.note,i.sheet]);
+  const C=Object.entries(S.extra).map(([no,d])=>[no,d.loc,d.at,d.how,d.note]);
+  [['已盤點',[...bh,'盤點地點','地點比對','盤點時間','方式','清單備註','盤點備註','工作表'],A],['未盤點',[...bh,'清單備註','工作表'],B],['清單沒有',['掃到的編號','盤點地點','盤點時間','方式','盤點備註'],C]].forEach(([n,h,rows],k)=>{
+    const s=k?wb.addSheet(n):wb.sheet(0).name(n);
+    s.range(1,1,rows.length+1,h.length).style('numberFormat','@').value([h,...rows.map(r=>r.map(v=>v||undefined))]);
+    s.row(1).style('bold',true);h.forEach((_,i)=>s.column(i+1).width(i===2&&k<2?34:18));s.freezePanes(0,1);
+  });
+  return wb.outputAsync();
+}
+$('exp').onclick=async()=>{
+  try{const blob=await build(),name='OA盤點結果_'+now().replace(/\D/g,'').slice(0,12)+'.xlsx',a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  }catch(e){alert('匯出失敗：'+e.message)}};
+index();fillSheets();render();
+</script>
+</body>
+</html>
