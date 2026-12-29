@@ -44,17 +44,17 @@ dialog select,dialog input{width:100%}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v0.2</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v0.3</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
 <input type="file" id="file" accept=".xlsx" hidden>
-<section id="empty" class="card"><div class="big">先匯入盤點清單</div><p class="sub">選擇盤點 Excel（要有「固定資產編號」欄）。資料只存在這支手機，不會上傳；進貨成本不會匯入。</p><button class="p" id="imp1">選擇 Excel</button></section>
+<section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">掃 QR Code 會自動帶入清單。沒有 QR Code 的話，也可以自己選擇盤點 Excel（要有「固定資產編號」欄）。資料只存在這支手機，不會上傳；進貨成本不會匯入。</p><button class="p" id="imp1">選擇 Excel</button></section>
 <section id="app" hidden>
 <div id="cam" hidden><video id="v" playsinline muted></video></div>
 <div class="row"><button class="p" id="scan">開始掃描</button></div>
 <form class="row" id="manual"><input id="code" autocomplete="off" autocapitalize="characters" placeholder="條碼掃不到：輸入編號" aria-label="固定資產編號"><button class="s">盤點</button></form>
 <div id="res" class="card" role="status"><span class="sub">對準條碼，或輸入編號</span></div>
 <div class="row tabs" id="tabs"></div>
-<div class="row"><select id="sheet" aria-label="工作表"></select><input id="q" type="search" placeholder="搜尋" aria-label="搜尋"></div>
+<div class="row"><select id="sheet" aria-label="地點"></select><input id="q" type="search" placeholder="搜尋" aria-label="搜尋"></div>
 <div id="list"></div>
 <div class="row"><button class="p" id="exp">匯出 Excel</button><button id="imp2">重新匯入</button></div>
 </section>
@@ -74,7 +74,7 @@ function hideNames(items){
   for(const i of items){for(const k of ['note','sn','spec'])for(const n of full)i[k]=i[k].split(n).join(mask(n));i.who=i.who.replace(HAN,mask)}
 }
 let S={file:'',items:[],done:{},extra:{}}, tab='todo', stream=null, timer=0, last='', lastAt=0, audio=null;
-try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items){S=x;hideNames(S.items);localStorage.setItem(KEY,JSON.stringify(S))}}catch(e){}
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items){S=x;if(S.src!=='enc')hideNames(S.items);localStorage.setItem(KEY,JSON.stringify(S))}}catch(e){}
 let map=new Map();
 const index=()=>{map=new Map(S.items.map(i=>[i.no,i]))};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert('存檔失敗，請先匯出 Excel：'+e.message);return false}}
@@ -106,7 +106,7 @@ $('imp2').onclick=()=>{const n=Object.keys(S.done).length+Object.keys(S.extra).l
 $('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const {items,dup,locs}=await readList(await f.arrayBuffer());
     if(!items.length)return alert('這個 Excel 找不到「固定資產編號」和「保管人」欄位，沒有匯入。');
-    S={file:f.name,items,locs,done:{},extra:{}};index();save();fillSheets();render();
+    S={src:'xlsx',file:f.name,items,locs,done:{},extra:{}};index();save();fillSheets();render();
     alert(`已匯入 ${items.length} 筆`+(dup.length?`\n重複編號只留第一筆：${dup.join('、')}`:''));
   }catch(err){alert('讀不到這個 Excel（有密碼的檔案要先解除）：'+err.message)}};
 
@@ -180,14 +180,14 @@ $('scan').onclick=()=>stream?stop():start();
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)stop()});
 
 /* 清單 */
-function fillSheets(){$('sheet').innerHTML='<option value="">全部工作表</option>'+[...new Set(S.items.map(i=>i.sheet))].map(s=>`<option>${esc(s)}</option>`).join('')}
+function fillSheets(){$('sheet').innerHTML='<option value="">全部地點</option>'+(S.locs||[]).filter(l=>S.items.some(i=>i.loc.includes(l))).map(s=>`<option>${esc(s)}</option>`).join('')}
 function render(){
   const has=S.items.length>0;$('empty').hidden=has;$('app').hidden=!has;if(!has)return;
   const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra);
   $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}　清單沒有 ${x.length}`;$('pct').style.width=(n/t*100)+'%';
   $('tabs').innerHTML=[['todo','未盤點',t-n],['done','已盤點',n],['extra','清單沒有',x.length]].map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
   const q=$('q').value.trim().toUpperCase(),sh=$('sheet').value;
-  let L=tab==='extra'?x.map(no=>({no,name:'清單沒有'})):S.items.filter(i=>!!S.done[i.no]===(tab==='done')&&(!sh||i.sheet===sh));
+  let L=tab==='extra'?x.map(no=>({no,name:'清單沒有'})):S.items.filter(i=>!!S.done[i.no]===(tab==='done')&&(!sh||i.loc.includes(sh)));
   if(q)L=L.filter(i=>[i.no,i.name,i.spec,i.sn,i.who,i.loc,i.note].join(' ').toUpperCase().includes(q));
   $('list').innerHTML=L.map(i=>{const d=S.done[i.no]||S.extra[i.no];return `<button class="item" data-n="${esc(i.no)}"><span class="tag ${tab==='extra'?'no':d?'ok':''}">${esc((d?d.loc:i.loc)||'無地點')}</span><b>${esc(i.no)}</b> ${esc(i.name)}<div class="sub">${esc([i.who,i.note,d&&d.at,d&&d.note].filter(Boolean).join('｜'))}</div></button>`}).join('')||'<p class="sub">沒有資料</p>';
 }
@@ -224,7 +224,34 @@ $('exp').onclick=async()=>{
   try{const blob=await build(),name='OA盤點結果_'+now().replace(/\D/g,'').slice(0,12)+'.xlsx',a=document.createElement('a');
     a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   }catch(e){alert('匯出失敗：'+e.message)}};
-index();fillSheets();render();
+/* 加密清單：鑰匙在 QR Code 網址的 # 後面，不會傳給網站 */
+const KKEY='oa-inventory-key', b64=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function loadList(){
+  const m=location.hash.match(/^#k=([\w-]{22})$/);let k=m?m[1]:'';
+  try{if(!k)k=localStorage.getItem(KKEY)||''}catch(e){}
+  if(!k)return;
+  const n=Object.keys(S.done).length+Object.keys(S.extra).length;
+  if(S.items.length&&S.src!=='enc'&&(n||!m))return;   /* 自己匯入 Excel 盤到一半的，不動 */
+  try{
+    const r=await fetch('list.json',{cache:'no-cache'});if(!r.ok)throw new Error('下載不到清單');
+    const e=await r.json();
+    if(S.src!=='enc'||S.ver!==e.ver){
+      let d;try{const key=await crypto.subtle.importKey('raw',b64(k),'AES-GCM',false,['decrypt']);
+        d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(e.iv)},key,b64(e.data))))}
+      catch(x){throw new Error('這張 QR Code 已經不能用，請向盤點負責人索取新的')}
+      /* 清單更新時保留已盤的紀錄；新清單沒有的編號移到「清單沒有」 */
+      const has=new Set(d.items.map(i=>i.no)),done={},extra={...S.extra};
+      for(const [no,v] of Object.entries(S.done))(has.has(no)?done:extra)[no]=v;
+      for(const no of Object.keys(extra))if(has.has(no)){done[no]=done[no]||extra[no];delete extra[no]}
+      S={src:'enc',ver:e.ver,file:d.title,items:d.items,locs:d.locs,done,extra};index();save();fillSheets();render();
+    }
+    try{localStorage.setItem(KKEY,k)}catch(x){}
+  }catch(x){
+    if(S.items.length)return;   /* 沒網路時用手機裡已有的清單 */
+    $('emptyT').textContent='清單載入失敗';$('emptyS').textContent=x.message+'。';
+  }
+}
+index();fillSheets();render();loadList();addEventListener('hashchange',loadList);
 </script>
 </body>
 </html>
