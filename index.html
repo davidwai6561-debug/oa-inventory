@@ -44,11 +44,13 @@ dialog select,dialog input{width:100%}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v0.3</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v0.4</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
-<input type="file" id="file" accept=".xlsx" hidden>
-<section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">掃 QR Code 會自動帶入清單。沒有 QR Code 的話，也可以自己選擇盤點 Excel（要有「固定資產編號」欄）。資料只存在這支手機，不會上傳；進貨成本不會匯入。</p><button class="p" id="imp1">選擇 Excel</button></section>
+<section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">這個網頁要用盤點負責人給的 QR Code 開啟。</p>
+<form id="login" hidden><label for="pw">密碼</label><div class="row"><input id="pw" type="password" autocomplete="current-password" autocapitalize="characters"><button class="p s" id="go">登入</button></div><div id="pwErr" role="alert" style="color:#b91c1c"></div></form></section>
+<section id="who" class="card" hidden><div class="big">請先選「我是誰」</div><p class="sub">選了之後，盤點紀錄會記下是誰盤的。</p><div id="whoList"></div></section>
 <section id="app" hidden>
+<div class="row" style="align-items:center"><b id="meName"></b><button class="s" id="chg">換人</button></div>
 <div id="cam" hidden><video id="v" playsinline muted></video></div>
 <div class="row"><button class="p" id="scan">開始掃描</button></div>
 <form class="row" id="manual"><input id="code" autocomplete="off" autocapitalize="characters" placeholder="條碼掃不到：輸入編號" aria-label="固定資產編號"><button class="s">盤點</button></form>
@@ -56,7 +58,7 @@ dialog select,dialog input{width:100%}
 <div class="row tabs" id="tabs"></div>
 <div class="row"><select id="sheet" aria-label="地點"></select><input id="q" type="search" placeholder="搜尋" aria-label="搜尋"></div>
 <div id="list"></div>
-<div class="row"><button class="p" id="exp">匯出 Excel</button><button id="imp2">重新匯入</button></div>
+<div class="row"><button class="p" id="exp">匯出 Excel</button><button id="reset">清空重盤</button></div>
 </section>
 </main>
 <dialog id="dlg"></dialog>
@@ -73,7 +75,7 @@ function hideNames(items){
   const full=[...new Set(items.flatMap(i=>i.who.match(HAN)||[]))].filter(n=>!n.includes('O')).sort((a,b)=>b.length-a.length);
   for(const i of items){for(const k of ['note','sn','spec'])for(const n of full)i[k]=i[k].split(n).join(mask(n));i.who=i.who.replace(HAN,mask)}
 }
-let S={file:'',items:[],done:{},extra:{}}, tab='todo', stream=null, timer=0, last='', lastAt=0, audio=null;
+let S={file:'',items:[],done:{},extra:{}}, unlocked=false, me='', tab='todo', stream=null, timer=0, last='', lastAt=0, audio=null;
 try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items){S=x;if(S.src!=='enc')hideNames(S.items);localStorage.setItem(KEY,JSON.stringify(S))}}catch(e){}
 let map=new Map();
 const index=()=>{map=new Map(S.items.map(i=>[i.no,i]))};
@@ -81,48 +83,19 @@ function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catc
 const now=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
 function beep(ok){try{audio=audio||new (window.AudioContext||webkitAudioContext)();audio.resume();const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=ok?1200:320;g.gain.value=.15;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+(ok?.12:.35))}catch(e){}if(navigator.vibrate)navigator.vibrate(ok?80:[120,80,120])}
 
-/* 匯入 */
-const txt=v=>v==null?'':typeof v==='object'?(v.text?String(v.text()):''):String(v).trim();
-async function readList(buf){
-  const wb=await XlsxPopulate.fromDataAsync(buf), items=[], seen=new Map(), dup=[], locs=new Set();
-  for(const sh of wb.sheets()){
-    const u=sh.usedRange(); if(!u)continue; const rows=u.value(); let h=-1;
-    for(let r=0;r<Math.min(rows.length,10);r++)if(rows[r].some(c=>txt(c).replace(/\s/g,'')==='固定資產編號')&&rows[r].some(c=>/保管人/.test(txt(c)))){h=r;break}
-    if(h<0)continue;
-    const H=rows[h].map(c=>txt(c).replace(/\s/g,'')), col=f=>H.findIndex(f);
-    const c={no:col(x=>x==='固定資產編號'),name:col(x=>x==='品名'),spec:col(x=>x==='規格內容'),sn:col(x=>x==='產品序號'),unit:col(x=>/單位別/.test(x)),who:col(x=>/保管人$/.test(x)),note:col(x=>x==='備註')};
-    const lc=H.map((x,i)=>[(x.match(/^設備放置(.+)$/)||[])[1],i]).filter(a=>a[0]);lc.forEach(a=>locs.add(a[0]));
-    for(const r of rows.slice(h+1)){
-      const g=k=>c[k]<0?'':txt(r[c[k]]), no=norm(g('no')); if(!no)continue;
-      if(seen.has(no)){dup.push(no);continue} seen.set(no,1);
-      items.push({no,name:g('name'),spec:g('spec'),sn:g('sn'),unit:g('unit'),who:g('who'),note:g('note'),loc:lc.filter(([,i])=>i>=0&&txt(r[i])).map(([l])=>l).join('、'),sheet:sh.name()});
-    }
-  }
-  hideNames(items);
-  return {items,dup,locs:[...locs]};
-}
-$('imp1').onclick=()=>$('file').click();
-$('imp2').onclick=()=>{const n=Object.keys(S.done).length+Object.keys(S.extra).length;if(!n||confirm(`目前有 ${n} 筆盤點紀錄，重新匯入會全部清掉。\n請先匯出 Excel。確定要重新匯入？`))$('file').click()};
-$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{const {items,dup,locs}=await readList(await f.arrayBuffer());
-    if(!items.length)return alert('這個 Excel 找不到「固定資產編號」和「保管人」欄位，沒有匯入。');
-    S={src:'xlsx',file:f.name,items,locs,done:{},extra:{}};index();save();fillSheets();render();
-    alert(`已匯入 ${items.length} 筆`+(dup.length?`\n重複編號只留第一筆：${dup.join('、')}`:''));
-  }catch(err){alert('讀不到這個 Excel（有密碼的檔案要先解除）：'+err.message)}};
-
 /* 盤點 */
 function show(cls,title,it,extra=''){const r=$('res');r.className='card '+cls;r.innerHTML=`<div class="big">${esc(title)}</div>`+(it?`<div>${esc(it.no)}　${esc(it.name)}</div><div class="sub">${esc([it.spec,it.who,it.loc,it.note].filter(Boolean).join('｜'))}</div>`:'')+extra}
 function hit(raw,how){
   const no=norm(raw); if(!no)return; const it=map.get(no);
   if(it){
-    if(S.done[no]){beep(false);show('dup','已經盤過：'+S.done[no].at,it)}
-    else{S.done[no]={at:now(),how,loc:it.loc,note:''};if(!save()){delete S.done[no];return}beep(true);show('ok','✓ 已盤點',it)}
+    if(S.done[no]){beep(false);show('dup','已經盤過：'+S.done[no].at+(S.done[no].by?'，'+S.done[no].by:''),it)}
+    else{S.done[no]={at:now(),how,by:me,loc:it.loc,note:''};if(!save()){delete S.done[no];return}beep(true);show('ok','✓ 已盤點',it)}
     const b=document.createElement('button');b.textContent='改地點／備註';b.onclick=()=>detail(no);$('res').append(b);
   }else{
     beep(false); const sn=S.items.filter(i=>i.sn&&norm(i.sn)===no);
     if(S.extra[no]){show('dup','清單沒有（已記錄過）：'+no)}
     else if(sn.length===1){show('no','這是產品序號，請改掃財產編號',sn[0])}
-    else{show('no','清單沒有：'+no);const b=document.createElement('button');b.textContent='記錄到「清單沒有」';b.onclick=()=>{S.extra[no]={at:now(),how,loc:'',note:''};save();render();detail(no)};$('res').append(b)}
+    else{show('no','清單沒有：'+no);const b=document.createElement('button');b.textContent='記錄到「清單沒有」';b.onclick=()=>{S.extra[no]={at:now(),how,by:me,loc:'',note:''};save();render();detail(no)};$('res').append(b)}
   }
   render();
 }
@@ -182,7 +155,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)sto
 /* 清單 */
 function fillSheets(){$('sheet').innerHTML='<option value="">全部地點</option>'+(S.locs||[]).filter(l=>S.items.some(i=>i.loc.includes(l))).map(s=>`<option>${esc(s)}</option>`).join('')}
 function render(){
-  const has=S.items.length>0;$('empty').hidden=has;$('app').hidden=!has;if(!has)return;
+  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是${esc(p)}</button>`).join('');$('meName').textContent=me?'我是'+me:'';$('app').hidden=!has;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
   const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra);
   $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}　清單沒有 ${x.length}`;$('pct').style.width=(n/t*100)+'%';
   $('tabs').innerHTML=[['todo','未盤點',t-n],['done','已盤點',n],['extra','清單沒有',x.length]].map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
@@ -197,7 +170,7 @@ $('q').oninput=$('sheet').onchange=render;
 function detail(no){
   const it=map.get(no)||{no,name:'清單沒有'},d=S.done[no]||S.extra[no],D=$('dlg');
   const opts=[...new Set(['',...(d&&d.loc?[d.loc]:[]),...(S.locs||[])])];
-  D.innerHTML=`<div class="big">${esc(no)}</div><div>${esc(it.name)}</div><div class="sub">${[['規格',it.spec],['序號',it.sn],['單位',it.unit],['保管人',it.who],['清單地點',it.loc],['清單備註',it.note]].filter(a=>a[1]).map(a=>a[0]+'：'+esc(a[1])).join('<br>')}</div>`+
+  D.innerHTML=`<div class="big">${esc(no)}</div><div>${esc(it.name)}</div><div class="sub">${[['規格',it.spec],['序號',it.sn],['單位',it.unit],['保管人',it.who],['清單地點',it.loc],['清單備註',it.note],['盤點人',d&&d.by]].filter(a=>a[1]).map(a=>a[0]+'：'+esc(a[1])).join('<br>')}</div>`+
    (d?`<label>盤點地點<select id="dl">${opts.map(o=>`<option value="${esc(o)}" ${o===d.loc?'selected':''}>${esc(o||'（未填）')}</option>`).join('')}</select></label><label>盤點備註<input id="dn" value="${esc(d.note)}"></label><div class="row"><button class="p" id="ds">儲存</button><button id="du">取消這筆盤點</button></div>`:`<div class="row"><button class="p" id="dm">手動標成已盤點</button></div>`)+`<div class="row"><button id="dc">關閉</button></div>`;
   $('dc').onclick=()=>D.close();
   if(d){$('ds').onclick=()=>{d.loc=$('dl').value;d.note=$('dn').value.trim();save();D.close();render()};
@@ -210,10 +183,10 @@ function detail(no){
 async function build(){
   const wb=await XlsxPopulate.fromBlankAsync();
   const base=i=>[i.no,i.name,i.spec,i.sn,i.unit,i.who,i.loc], bh=['固定資產編號','品名','規格內容','產品序號','保管單位別','設備保管人','清單地點'];
-  const A=S.items.filter(i=>S.done[i.no]).map(i=>{const d=S.done[i.no];return [...base(i),d.loc,!i.loc&&d.loc?'清單沒填地點':d.loc!==i.loc?'地點不同':'',d.at,d.how,i.note,d.note,i.sheet]});
+  const A=S.items.filter(i=>S.done[i.no]).map(i=>{const d=S.done[i.no];return [...base(i),d.loc,!i.loc&&d.loc?'清單沒填地點':d.loc!==i.loc?'地點不同':'',d.at,d.by,d.how,i.note,d.note,i.sheet]});
   const B=S.items.filter(i=>!S.done[i.no]).map(i=>[...base(i),i.note,i.sheet]);
-  const C=Object.entries(S.extra).map(([no,d])=>[no,d.loc,d.at,d.how,d.note]);
-  [['已盤點',[...bh,'盤點地點','地點比對','盤點時間','方式','清單備註','盤點備註','工作表'],A],['未盤點',[...bh,'清單備註','工作表'],B],['清單沒有',['掃到的編號','盤點地點','盤點時間','方式','盤點備註'],C]].forEach(([n,h,rows],k)=>{
+  const C=Object.entries(S.extra).map(([no,d])=>[no,d.loc,d.at,d.by,d.how,d.note]);
+  [['已盤點',[...bh,'盤點地點','地點比對','盤點時間','盤點人','方式','清單備註','盤點備註','工作表'],A],['未盤點',[...bh,'清單備註','工作表'],B],['清單沒有',['掃到的編號','盤點地點','盤點時間','盤點人','方式','盤點備註'],C]].forEach(([n,h,rows],k)=>{
     const s=k?wb.addSheet(n):wb.sheet(0).name(n);
     s.range(1,1,rows.length+1,h.length).style('numberFormat','@').value([h,...rows.map(r=>r.map(v=>v||undefined))]);
     s.row(1).style('bold',true);h.forEach((_,i)=>s.column(i+1).width(i===2&&k<2?34:18));s.freezePanes(0,1);
@@ -221,37 +194,64 @@ async function build(){
   return wb.outputAsync();
 }
 $('exp').onclick=async()=>{
-  try{const blob=await build(),name='OA盤點結果_'+now().replace(/\D/g,'').slice(0,12)+'.xlsx',a=document.createElement('a');
+  try{const blob=await build(),name='OA盤點結果_'+me.replace(/那個人$/,'')+'_'+now().replace(/\D/g,'').slice(0,12)+'.xlsx',a=document.createElement('a');
     a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   }catch(e){alert('匯出失敗：'+e.message)}};
-/* 加密清單：鑰匙在 QR Code 網址的 # 後面，不會傳給網站 */
-const KKEY='oa-inventory-key', b64=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-async function loadList(){
-  const m=location.hash.match(/^#k=([\w-]{22})$/);let k=m?m[1]:'';
-  try{if(!k)k=localStorage.getItem(KKEY)||''}catch(e){}
-  if(!k)return;
-  const n=Object.keys(S.done).length+Object.keys(S.extra).length;
-  if(S.items.length&&S.src!=='enc'&&(n||!m))return;   /* 自己匯入 Excel 盤到一半的，不動 */
-  try{
-    const r=await fetch('list.json',{cache:'no-cache'});if(!r.ok)throw new Error('下載不到清單');
-    const e=await r.json();
-    if(S.src!=='enc'||S.ver!==e.ver){
-      let d;try{const key=await crypto.subtle.importKey('raw',b64(k),'AES-GCM',false,['decrypt']);
-        d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(e.iv)},key,b64(e.data))))}
-      catch(x){throw new Error('這張 QR Code 已經不能用，請向盤點負責人索取新的')}
-      /* 清單更新時保留已盤的紀錄；新清單沒有的編號移到「清單沒有」 */
-      const has=new Set(d.items.map(i=>i.no)),done={},extra={...S.extra};
-      for(const [no,v] of Object.entries(S.done))(has.has(no)?done:extra)[no]=v;
-      for(const no of Object.keys(extra))if(has.has(no)){done[no]=done[no]||extra[no];delete extra[no]}
-      S={src:'enc',ver:e.ver,file:d.title,items:d.items,locs:d.locs,done,extra};index();save();fillSheets();render();
-    }
-    try{localStorage.setItem(KKEY,k)}catch(x){}
-  }catch(x){
-    if(S.items.length)return;   /* 沒網路時用手機裡已有的清單 */
-    $('emptyT').textContent='清單載入失敗';$('emptyS').textContent=x.message+'。';
-  }
+/* 登入：清單要「QR Code 的鑰匙」加「密碼」兩樣都對才解得開；兩樣都不會傳給網站，也沒有寫在程式裡 */
+const KKEY='oa-inventory-key', VKEY='oa-inventory-check', SKEY='oa-inventory-session', WKEY='oa-inventory-me';
+const b64=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0)), to64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
+const get=(st,k)=>{try{return st.getItem(k)||''}catch(e){return ''}}, put=(st,k,v)=>{try{st.setItem(k,v)}catch(e){}};
+const qrKey=()=>(location.hash.match(/^#k=([\w-]{22})$/)||[])[1]||get(localStorage,KKEY);
+async function derive(k,pw){
+  const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(norm(pw)),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:b64(k),iterations:300000},m,128));
 }
-index();fillSheets();render();loadList();addEventListener('hashchange',loadList);
+const check=async raw=>to64(await crypto.subtle.digest('SHA-256',raw));
+/* 回傳空字串＝成功，否則是錯誤訊息 */
+async function unlock(k,raw,fresh){
+  let e;
+  try{const r=await fetch('list.json',{cache:'no-cache'});if(!r.ok)throw 0;e=await r.json()}
+  catch(x){
+    if(fresh)return '下載不到最新清單，請確認網路。';
+    if(S.items.length&&get(localStorage,VKEY)===await check(raw)){put(sessionStorage,SKEY,k+'|'+to64(raw));unlocked=true;return ''}   /* 沒網路時用手機裡已有的清單 */
+    return '下載不到清單，或密碼不對。請確認網路和密碼。';
+  }
+  let d;
+  try{const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+    d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(e.iv)},key,b64(e.data))))}
+  catch(x){return '密碼不對，或這張 QR Code 已經換新。'}
+  const n=Object.keys(S.done).length+Object.keys(S.extra).length, own=S.items.length&&S.src!=='enc'&&n;   /* 舊版自己匯入、盤到一半的，不動 */
+  if(fresh||(!own&&(S.src!=='enc'||S.ver!==e.ver))){
+    /* 清單更新時保留已盤的紀錄；新清單沒有的編號移到「清單沒有」 */
+    const has=new Set(d.items.map(i=>i.no)),done={},extra={...S.extra};
+    for(const [no,v] of Object.entries(S.done))(has.has(no)?done:extra)[no]=v;
+    for(const no of Object.keys(extra))if(has.has(no)){done[no]=done[no]||extra[no];delete extra[no]}
+    S={src:'enc',ver:e.ver,file:d.title,items:d.items,locs:d.locs,done:fresh?{}:done,extra:fresh?{}:extra};index();save();
+  }
+  const people=[...new Set(d.items.map(i=>i.who))].sort();if(JSON.stringify(people)!==JSON.stringify(S.people)){S.people=people;save()}
+  put(localStorage,KKEY,k);put(localStorage,VKEY,await check(raw));put(sessionStorage,SKEY,k+'|'+to64(raw));
+  unlocked=true;return '';
+}
+const pickMe=()=>{const w=get(sessionStorage,WKEY);me=(S.people||[]).includes(w)?w:''};
+$('whoList').onclick=e=>{const b=e.target.closest('[data-p]');if(b){me=b.dataset.p;put(sessionStorage,WKEY,me);render();scrollTo(0,0)}};
+$('chg').onclick=()=>{stop();me='';put(sessionStorage,WKEY,'');$('res').className='card';$('res').textContent='對準條碼，或輸入編號';render()};
+async function boot(){
+  stop();unlocked=false;me='';render();
+  const k=qrKey();$('login').hidden=!k;if(!k)return;
+  $('emptyT').textContent='請輸入密碼';$('emptyS').textContent='密碼請問盤點負責人。';
+  const [sk,raw]=get(sessionStorage,SKEY).split('|');
+  if(sk===k&&raw)await unlock(k,b64(raw));
+  pickMe();fillSheets();render();if(!unlocked)$('pw').focus();
+}
+$('login').onsubmit=async e=>{e.preventDefault();const pw=$('pw').value,k=qrKey();$('pwErr').textContent='';if(!norm(pw)){$('pwErr').textContent='請輸入密碼。';return}
+  $('go').disabled=true;
+  try{$('pwErr').textContent=await unlock(k,await derive(k,pw))}catch(x){$('pwErr').textContent='無法登入：'+x.message}
+  $('go').disabled=false;$('pw').value='';pickMe();fillSheets();render()};
+$('reset').onclick=async()=>{const n=Object.keys(S.done).length+Object.keys(S.extra).length;
+  if(!confirm(`會清掉這支手機的 ${n} 筆盤點紀錄，並換成最新清單。\n請先匯出 Excel。確定要清空重盤？`))return;
+  const [k,raw]=get(sessionStorage,SKEY).split('|');const m=raw?await unlock(k,b64(raw),true):'請重新開啟網頁登入。';
+  if(m)alert('沒有清空：'+m);else{$('res').className='card';$('res').textContent='已清空，可以重新盤點';fillSheets();render()}};
+index();boot();addEventListener('hashchange',boot);
 </script>
 </body>
 </html>
