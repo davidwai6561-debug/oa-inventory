@@ -44,7 +44,7 @@ dialog select,dialog input{width:100%}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v0.1</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v0.2</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
 <input type="file" id="file" accept=".xlsx" hidden>
 <section id="empty" class="card"><div class="big">先匯入盤點清單</div><p class="sub">選擇盤點 Excel（要有「固定資產編號」欄）。資料只存在這支手機，不會上傳；進貨成本不會匯入。</p><button class="p" id="imp1">選擇 Excel</button></section>
@@ -66,8 +66,15 @@ dialog select,dialog input{width:100%}
 const $=id=>document.getElementById(id), KEY='oa-inventory-v1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>String(s??'').normalize('NFKC').toUpperCase().replace(/[\s*-]/g,'');
+/* 名字只留頭尾，中間用 O 代替；兩個字的名字遮第二個字 */
+const mask=n=>{const c=[...n];return c.length<3?c[0]+'O':c[0]+'O'.repeat(c.length-2)+c[c.length-1]};
+const HAN=/[\p{Script=Han}O]{2,4}/gu;
+function hideNames(items){
+  const full=[...new Set(items.flatMap(i=>i.who.match(HAN)||[]))].filter(n=>!n.includes('O')).sort((a,b)=>b.length-a.length);
+  for(const i of items){for(const k of ['note','sn','spec'])for(const n of full)i[k]=i[k].split(n).join(mask(n));i.who=i.who.replace(HAN,mask)}
+}
 let S={file:'',items:[],done:{},extra:{}}, tab='todo', stream=null, timer=0, last='', lastAt=0, audio=null;
-try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items)S=x}catch(e){}
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items){S=x;hideNames(S.items);localStorage.setItem(KEY,JSON.stringify(S))}}catch(e){}
 let map=new Map();
 const index=()=>{map=new Map(S.items.map(i=>[i.no,i]))};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert('存檔失敗，請先匯出 Excel：'+e.message);return false}}
@@ -91,6 +98,7 @@ async function readList(buf){
       items.push({no,name:g('name'),spec:g('spec'),sn:g('sn'),unit:g('unit'),who:g('who'),note:g('note'),loc:lc.filter(([,i])=>i>=0&&txt(r[i])).map(([l])=>l).join('、'),sheet:sh.name()});
     }
   }
+  hideNames(items);
   return {items,dup,locs:[...locs]};
 }
 $('imp1').onclick=()=>$('file').click();
@@ -121,21 +129,51 @@ function hit(raw,how){
 $('manual').onsubmit=e=>{e.preventDefault();hit($('code').value,'手動');$('code').value=''};
 
 /* 相機 */
+const ZX='https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/';
+let zx=null, starting=false;
+/* iPhone 等沒有內建條碼辨識的手機，才載入辨識元件；固定版本並核對內容 */
+function loadZx(){
+  return zx=zx||(async()=>{
+    if(!window.ZXingWASM)await new Promise((ok,no)=>{const s=document.createElement('script');s.src=ZX+'iife/reader/index.js';s.integrity='sha384-QC47FHUZO+87u+i1QFMWvAoMht+5U93AEmyo0I+tluiuxSUcR0G02y4UmyeNbXd4';s.crossOrigin='anonymous';s.onload=ok;s.onerror=()=>no(new Error('條碼辨識元件載入失敗，請確認網路'));document.head.append(s)});
+    const r=await fetch(ZX+'reader/zxing_reader.wasm',{integrity:'sha384-pc5cHGVwxCvsKoXkI2jWwv5Y4qmxJ0sK8BYkUrw9qnsiEeigyY7LB5ytovj8A6PR'});
+    if(!r.ok)throw new Error('條碼辨識元件載入失敗，請確認網路');
+    await ZXingWASM.prepareZXingModule({overrides:{wasmBinary:await r.arrayBuffer()},fireImmediately:true});
+  })().catch(e=>{zx=null;throw e});
+}
+async function makeReader(){
+  if('BarcodeDetector' in window){
+    const have=await BarcodeDetector.getSupportedFormats().catch(()=>[]), want=['code_128','code_39','code_93','codabar','ean_13','itf','qr_code','data_matrix'].filter(f=>have.includes(f));
+    if(want.includes('code_128')&&want.includes('code_39')){const d=new BarcodeDetector({formats:want});return async v=>(await d.detect(v)).map(x=>x.rawValue)}
+  }
+  await loadZx();
+  const cv=document.createElement('canvas'), x=cv.getContext('2d',{willReadFrequently:true});
+  return async v=>{
+    /* 只讀畫面上看得到的範圍 */
+    const W=v.videoWidth,H=v.videoHeight;if(!W||!H)return [];
+    const k=Math.max(v.clientWidth/W,v.clientHeight/H),w=Math.min(W,v.clientWidth/k),h=Math.min(H,v.clientHeight/k),z=Math.min(1,1280/w);
+    cv.width=Math.round(w*z);cv.height=Math.round(h*z);x.drawImage(v,(W-w)/2,(H-h)/2,w,h,0,0,cv.width,cv.height);
+    const r=await ZXingWASM.readBarcodes(x.getImageData(0,0,cv.width,cv.height),{formats:['Code128','Code39','Code93','Codabar','EAN-13','ITF','QRCode','DataMatrix'],tryHarder:true,maxNumberOfSymbols:4});
+    return r.filter(b=>b.isValid).map(b=>b.text);
+  };
+}
 async function start(){
+  if(starting)return;
   if(!window.isSecureContext||!navigator.mediaDevices)return alert('相機要用 https 網址開啟才能使用。可以先手動輸入編號。');
-  if(!('BarcodeDetector' in window))return alert('這個瀏覽器沒有內建條碼辨識，目前請用 Android 的 Chrome，或手動輸入編號。');
+  /* iPhone 規定聲音要在按按鈕時啟用 */
+  try{audio=audio||new (window.AudioContext||webkitAudioContext)();audio.resume()}catch(e){}
+  starting=true;$('scan').disabled=true;$('scan').textContent='準備中…';
   try{
-    const have=await BarcodeDetector.getSupportedFormats(), want=['code_128','code_39','code_93','codabar','ean_13','itf','qr_code','data_matrix'].filter(f=>have.includes(f));
-    if(!want.length)return alert('這支手機目前無法辨識條碼，請手動輸入編號。');
-    const det=new BarcodeDetector({formats:want});
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
-    $('v').srcObject=stream;$('cam').hidden=false;await $('v').play();$('scan').textContent='停止掃描';
-    const tick=async()=>{if(!stream)return;try{if(!$('dlg').open){const r=await det.detect($('v'));
+    $('v').srcObject=stream;$('cam').hidden=false;await $('v').play();
+    const read=await makeReader();if(!stream)return;
+    $('scan').textContent='停止掃描';
+    const mine=stream,tick=async()=>{if(stream!==mine)return;try{if(!$('dlg').open){const got=await read($('v'));if(stream!==mine)return;
       /* 畫面同時有兩個條碼時不猜，請使用者靠近一個 */
-      const codes=[...new Set(r.map(x=>norm(x.rawValue)).filter(Boolean))], known=codes.filter(c=>map.has(c)), c=known.length===1?known[0]:codes.length===1?codes[0]:'';
+      const codes=[...new Set(got.map(norm).filter(Boolean))], known=codes.filter(c=>map.has(c)), c=known.length===1?known[0]:codes.length===1?codes[0]:'';
       if(c){if(c!==last||Date.now()-lastAt>4000)hit(c,'掃描');last=c;lastAt=Date.now()}
-    }}catch(e){}timer=setTimeout(tick,150)};tick();
-  }catch(e){stop();alert('相機打不開：'+(e.name==='NotAllowedError'?'請允許使用相機':e.message))}
+    }}catch(e){console.warn(e)}timer=setTimeout(tick,150)};tick();
+  }catch(e){stop();alert('無法掃描：'+(e.name==='NotAllowedError'?'請允許使用相機':e.message))}
+  finally{starting=false;$('scan').disabled=false;if(!stream)$('scan').textContent='開始掃描'}
 }
 function stop(){clearTimeout(timer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('cam').hidden=true;$('scan').textContent='開始掃描'}
 $('scan').onclick=()=>stream?stop():start();
