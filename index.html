@@ -54,7 +54,7 @@ button.w{background:#b45309;color:#fff;border-color:#b45309;font-weight:bold}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v0.7</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v0.8</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
 <section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">這個網頁要用盤點負責人給的 QR Code 開啟。</p>
 <form id="login" hidden><label for="pw">密碼</label><div class="row"><input id="pw" type="password" autocomplete="current-password" autocapitalize="characters"><button class="p s" id="go">登入</button></div><div id="pwErr" role="alert" style="color:#b91c1c"></div></form></section>
@@ -94,17 +94,20 @@ let map=new Map();
 const index=()=>{map=new Map(S.items.map(i=>[i.no,i]))};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert('存檔失敗，請先匯出 Excel：'+e.message);return false}}
 const now=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
-/* 成功：兩聲高音往上「叮叮」；失敗（清單沒有、已盤過、掃錯、相機錯誤）：三聲低音往下「叭叭叭」 */
-const TONES={ok:[[1760,0,.12],[2637,.13,.22]],no:[[520,0,.17],[415,.22,.17],[330,.44,.34]]};
+/* 成功：自己做的復古金幣音，一短一長、尾音漸小；失敗（清單沒有、已盤過、掃錯、相機錯誤）：兩聲低音往下「叭叭」 */
+const TONES={ok:[[1175,0,.07],[1760,.07,.5,1]],no:[[466,0,.2],[330,.26,.38]]};
 function tones(c,ok){
   const t0=c.currentTime+.02;
-  for(const [f,at,len] of TONES[ok?'ok':'no']){
+  for(const [f,at,len,fade] of TONES[ok?'ok':'no']){
     const o=c.createOscillator(),g=c.createGain(),t=t0+at;o.type='square';o.frequency.value=f;
-    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.8,t+.008);g.gain.setValueAtTime(.8,t+len-.02);g.gain.linearRampToValueAtTime(0,t+len);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.8,t+.008);if(fade){g.gain.setValueAtTime(.8,t+.12);g.gain.exponentialRampToValueAtTime(.01,t+len)}else{g.gain.setValueAtTime(.8,t+len-.02);g.gain.linearRampToValueAtTime(0,t+len)}
     o.connect(g).connect(c.destination);o.start(t);o.stop(t+len);
   }
 }
-function beep(ok){try{audio=audio||new (window.AudioContext||webkitAudioContext)();Promise.resolve(audio.resume()).then(()=>tones(audio,ok)).catch(()=>{})}catch(e){}if(navigator.vibrate)navigator.vibrate(ok?80:[150,80,150,80,250])}
+function beep(ok){
+  if(navigator.vibrate)navigator.vibrate(ok?80:[150,80,250]);
+  try{audio=audio||new (window.AudioContext||webkitAudioContext)();Promise.resolve(audio.resume()).then(()=>tones(audio,ok)).catch(()=>{})}catch(e){}
+}
 
 /* 盤點 */
 function show(cls,title,it,extra=''){const r=$('res');r.className='card '+cls;r.innerHTML=`<div class="big">${esc(title)}</div>`+(it?`<div>${esc(it.no)}　${esc(it.name)}</div><div class="sub">${esc([it.spec,it.who,it.loc,it.note].filter(Boolean).join('｜'))}</div>`:'')+extra}
@@ -148,7 +151,7 @@ async function start(){
   if(starting)return;
   if(!window.isSecureContext||!navigator.mediaDevices)return alert('相機要用 https 網址開啟才能使用。可以先手動輸入編號。');
   /* iPhone 規定聲音要在按按鈕時啟用 */
-  try{audio=audio||new (window.AudioContext||webkitAudioContext)();audio.resume()}catch(e){}
+  try{audio=audio||new (window.AudioContext||webkitAudioContext)();audio.resume();}catch(e){}
   starting=true;$('scan').disabled=true;$('scan').textContent='準備中…';
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
@@ -171,9 +174,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)sto
 function fillSheets(){$('sheet').innerHTML='<option value="">全部地點</option>'+(S.locs||[]).filter(l=>S.items.some(i=>i.loc.includes(l))).map(s=>`<option>${esc(s)}</option>`).join('')}
 function render(){
   const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是${esc(p)}</button>`).join('');$('init').hidden=!(S.sync&&S.init&&me===S.init.who);$('meName').textContent=me?'我是'+me:'';$('app').hidden=!has;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
-  const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra);
-  $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}　清單沒有 ${x.length}`;$('pct').style.width=(n/t*100)+'%';
-  $('tabs').innerHTML=[['todo','未盤點',t-n],['done','已盤點',n],['extra','清單沒有',x.length]].map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
+  const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra);if(tab==='extra'&&!x.length)tab='todo';
+  $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}${x.length?'　清單沒有 '+x.length:''}`;$('pct').style.width=(n/t*100)+'%';
+  $('tabs').innerHTML=[['todo','未盤點',t-n],['done','已盤點',n],['extra','清單沒有',x.length]].filter(a=>a[0]!=='extra'||x.length).map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
   const q=$('q').value.trim().toUpperCase(),sh=$('sheet').value;
   let L=tab==='extra'?x.map(no=>({no,name:'清單沒有'})):S.items.filter(i=>!!S.done[i.no]===(tab==='done')&&(!sh||i.loc.includes(sh)));
   if(q)L=L.filter(i=>[i.no,i.name,i.spec,i.sn,i.who,i.loc,i.note].join(' ').toUpperCase().includes(q));
@@ -186,6 +189,17 @@ function detail(no,how){
   const it=map.get(no),box=it?S.done:S.extra,d=box[no],D=$('dlg'),sn0=(it&&it.sn)||'';
   /* 共用帳號手動確認時一定要輸入是誰；掃得到條碼就不用問貼紙 */
   const ask=how!=='掃描'&&(S.ask||[]).includes(me),lb=how!=='掃描'||!!(d&&d.label);
+  /* 不在清單內：只提示，不記錄任何資料。以前留下的紀錄只能從清單點開刪除 */
+  if(!it){
+    const old=d&&!how;
+    D.innerHTML=`<div class="big" tabindex="-1" autofocus>${esc(no)}</div><div class="was" style="background:#fee2e2;color:#991b1b">清單沒有這個編號</div>`+
+     (old?`<div class="info">以前的紀錄：${esc([d.by,d.at,d.loc,d.note].filter(Boolean).join('｜'))}</div><div class="row"><button id="du">刪除這筆紀錄</button></div>`:'')+
+     `<div class="row"><button class="p" id="dc">${old?'關閉':'跳過'}</button></div>`;
+    $('dc').onclick=()=>D.close();
+    if(old)$('du').onclick=()=>{if(!confirm('刪除 '+no+' 的紀錄？'))return;delete box[no];mark(no);save();D.close();render();syncSoon()};
+    if(how){$('res').className='card';$('res').textContent='已跳過：'+no+'（清單沒有，沒有記錄）'}
+    if(!D.open)D.showModal();return;
+  }
   const loc=d?d.loc:it?it.loc:'',opts=[...new Set(['',...(loc?[loc]:[]),...(S.locs||[])])];
   const info=it?[['品名',it.name],['規格',it.spec],['保管人',it.who],['清單地點',it.loc],['清單備註',it.note]].filter(a=>a[1]):[];
   D.innerHTML=`<div class="big" tabindex="-1" autofocus>${esc(no)}</div>`+
@@ -225,10 +239,10 @@ async function build(){
   const C=Object.entries(S.extra).map(([no,d])=>[no,d.sn,d.loc,d.at,d.by,d.how,d.note,d.label?'需要':'']);
   /* 給總務列印貼紙用 */
   const P=[...S.items.map(i=>[i,S.done[i.no]]),...Object.entries(S.extra).map(([no,d])=>[{no},d])].filter(([,d])=>d&&d.label).map(([i,d])=>[i.no,i.name,i.spec,d.sn||i.sn,i.who,d.loc,d.by,d.at,d.note]);
-  [['已盤點',[...bh,'設備放置','地點比對','產品序號確認','序號比對','盤點時間','盤點人','方式','清單備註','盤點備註','列印貼紙','工作表'],A],['未盤點',[...bh,'清單備註','工作表'],B],['清單沒有',['掃到的編號','產品序號確認','設備放置','盤點時間','盤點人','方式','盤點備註','列印貼紙'],C],['需列印貼紙',['固定資產編號','品名','規格內容','產品序號','設備保管人','設備放置','盤點人','盤點時間','備註'],P]].forEach(([n,h,rows],k)=>{
+  [['已盤點',[...bh,'設備放置','地點比對','產品序號確認','序號比對','盤點時間','盤點人','方式','清單備註','盤點備註','列印貼紙','工作表'],A],['未盤點',[...bh,'清單備註','工作表'],B],...(C.length?[['清單沒有',['掃到的編號','產品序號確認','設備放置','盤點時間','盤點人','方式','盤點備註','列印貼紙'],C]]:[]),['需列印貼紙',['固定資產編號','品名','規格內容','產品序號','設備保管人','設備放置','盤點人','盤點時間','備註'],P]].forEach(([n,h,rows],k)=>{
     const s=k?wb.addSheet(n):wb.sheet(0).name(n);
     s.range(1,1,rows.length+1,h.length).style('numberFormat','@').value([h,...rows.map(r=>r.map(v=>v||undefined))]);
-    s.row(1).style('bold',true);h.forEach((_,i)=>s.column(i+1).width(i===2&&k!==2?34:18));s.freezePanes(0,1);
+    s.row(1).style('bold',true);h.forEach((_,i)=>s.column(i+1).width(h[i]==='規格內容'?34:18));s.freezePanes(0,1);
   });
   return wb.outputAsync();
 }
