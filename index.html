@@ -54,7 +54,7 @@ button.w{background:#b45309;color:#fff;border-color:#b45309;font-weight:bold}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v0.6</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v0.7</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
 <section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">這個網頁要用盤點負責人給的 QR Code 開啟。</p>
 <form id="login" hidden><label for="pw">密碼</label><div class="row"><input id="pw" type="password" autocomplete="current-password" autocapitalize="characters"><button class="p s" id="go">登入</button></div><div id="pwErr" role="alert" style="color:#b91c1c"></div></form></section>
@@ -71,6 +71,7 @@ button.w{background:#b45309;color:#fff;border-color:#b45309;font-weight:bold}
 <div class="row"><select id="sheet" aria-label="地點"></select><input id="q" type="search" placeholder="搜尋" aria-label="搜尋"></div>
 <div id="list"></div>
 <div class="row"><button class="p" id="exp">匯出 Excel</button><button id="reset">清空重盤</button></div>
+<div class="row"><button id="init" style="color:#b91c1c;border-color:#b91c1c" hidden>資料初始化（回復到最原始版）</button></div>
 </section>
 </main>
 <dialog id="dlg"></dialog>
@@ -169,7 +170,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&stream)sto
 /* 清單 */
 function fillSheets(){$('sheet').innerHTML='<option value="">全部地點</option>'+(S.locs||[]).filter(l=>S.items.some(i=>i.loc.includes(l))).map(s=>`<option>${esc(s)}</option>`).join('')}
 function render(){
-  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是${esc(p)}</button>`).join('');$('meName').textContent=me?'我是'+me:'';$('app').hidden=!has;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
+  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是${esc(p)}</button>`).join('');$('init').hidden=!(S.sync&&S.init&&me===S.init.who);$('meName').textContent=me?'我是'+me:'';$('app').hidden=!has;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
   const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra);
   $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}　清單沒有 ${x.length}`;$('pct').style.width=(n/t*100)+'%';
   $('tabs').innerHTML=[['todo','未盤點',t-n],['done','已盤點',n],['extra','清單沒有',x.length]].map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
@@ -237,13 +238,22 @@ $('exp').onclick=async()=>{
   }catch(e){alert('匯出失敗：'+e.message)}};
 /* 同步：每一筆先在手機上加密才送出，雲端只有亂碼。S.t＝每個編號最後修改時間，S.q＝還沒上傳的編號，S.seq＝已經讀到雲端第幾列 */
 let ck=null, syncing=false, syT=0, syMsg='';
-function mark(no){S.t=S.t||{};S.q=S.q||{};S.t[no]=Math.max(Date.now(),(S.t[no]||0)+1);S.q[no]=1}
+function mark(no){S.t=S.t||{};S.q=S.q||{};S.t[no]=Math.max(Date.now(),(S.t[no]||0)+1,(S.base||0)+1);S.q[no]=1}
 const useKey=async raw=>{ck=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])};
 async function seal(o){const iv=crypto.getRandomValues(new Uint8Array(12)),b=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},ck,new TextEncoder().encode(JSON.stringify(o))));let t='';for(const x of b)t+=String.fromCharCode(x);return to64(iv)+'.'+btoa(t)}
 async function unseal(v){const [i,b]=v.split('.');return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64(i)},ck,b64(b))))}
+function backup(){if(Object.keys(S.done).length+Object.keys(S.extra).length)put(localStorage,'oa-inventory-backup-'+now().replace(/\D/g,''),JSON.stringify({round:S.round||'',done:S.done,extra:S.extra}))}
+/* 初始化：這個時間以前的紀錄全部不算（S.base）；雲端舊的列還在，只是不再顯示 */
+function wipe(t){
+  if(!(t>(S.base||0)))return false;
+  backup();S.base=t;S.t=S.t||{};S.q=S.q||{};
+  for(const no of new Set([...Object.keys(S.done),...Object.keys(S.extra),...Object.keys(S.t)]))if(!(S.t[no]>t)){delete S.done[no];delete S.extra[no];delete S.t[no];delete S.q[no]}
+  return true;
+}
 /* 同一台有兩筆時，留時間比較新的 */
 function take(r){
-  if(!r||typeof r.no!=='string'||!(r.t>((S.t||{})[r.no]||0)))return false;
+  if(r&&r.reset)return wipe(r.t);
+  if(!r||typeof r.no!=='string'||!(r.t>Math.max((S.t||{})[r.no]||0,S.base||0)))return false;
   const box=map.has(r.no)?S.done:S.extra;if(r.d)box[r.no]=r.d;else delete box[r.no];
   S.t=S.t||{};S.t[r.no]=r.t;if(S.q)delete S.q[r.no];return true;
 }
@@ -251,13 +261,41 @@ function startRound(sync){
   S.sync=sync||null;if(!sync)return;
   if(S.round!==sync.round){
     /* 新的盤點場次一律從 0 開始；這支手機原本的紀錄不上傳，只留一份備份 */
-    if(Object.keys(S.done).length+Object.keys(S.extra).length)put(localStorage,'oa-inventory-backup-'+now().replace(/\D/g,''),JSON.stringify({round:S.round||'',done:S.done,extra:S.extra}));
+    backup();S.base=0;
     S.done={};S.extra={};S.t={};S.q={};
     S.round=sync.round;S.seq=0;
   }
   save();
 }
 function syShow(){$('syRow').hidden=!S.sync;$('reset').hidden=!!S.sync;const n=Object.keys(S.q||{}).length;$('sy').textContent=(n?`還有 ${n} 筆沒上傳。`:'')+(syMsg||'準備同步')}
+async function send(add){
+  const r=await fetch(S.sync.url,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token:S.sync.token,round:S.round,since:S.seq||0,add})});
+  const j=await r.json();if(!j.ok)throw new Error(j.error||'同步失敗');return j;
+}
+async function receive(j){let c=false;for(const v of j.rows){try{if(take(await unseal(v)))c=true}catch(e){console.warn('有一筆同步資料讀不出來')}}S.seq=j.next;return c}
+$('init').onclick=()=>{
+  stop();const D=$('dlg'),n=Object.keys(S.done).length+Object.keys(S.extra).length;
+  D.innerHTML=`<div class="big" tabindex="-1" autofocus>回復到最原始版</div><div class="was" style="background:#fee2e2;color:#991b1b">設備資料會回到 Excel 原本的內容，全部變回「未盤點」。<br>所有人的手機都會一起回復，目前有 ${n} 筆盤點紀錄。</div><p class="sub">${S.items.length} 筆設備都會保留。之前的盤點紀錄不會刪除，仍留在雲端；要看的話請先匯出 Excel。</p><label>初始化密碼<input id="ip" type="password" inputmode="numeric" autocomplete="off"></label><div id="ie" role="alert" style="color:#b91c1c;margin-top:8px"></div><div class="row"><button id="io" style="background:#b91c1c;color:#fff;border-color:#b91c1c;font-weight:bold">確定回復</button><button id="ic">取消</button></div>`;
+  $('ic').onclick=()=>D.close();
+  $('io').onclick=async()=>{
+    const E=$('ie'),b=$('io');b.disabled=$('ic').disabled=true;E.textContent='處理中…';
+    try{
+      if(!S.init||me!==S.init.who)throw new Error('只有指定的人可以初始化。');
+      if(to64(await derive(S.init.salt,$('ip').value))!==S.init.hash){$('ip').value='';throw new Error('密碼不對。')}
+      while(syncing)await new Promise(r=>setTimeout(r,100));
+      syncing=true;clearTimeout(syT);
+      try{
+        const t=Math.max(Date.now(),S.base||0,...Object.values(S.t||{}))+1;
+        let j=await send([await seal({reset:1,t})]);await receive(j);
+        while(j.next<j.last){j=await send([]);await receive(j)}
+        wipe(t);save();
+      }catch(x){throw new Error('沒有確認成功，請確認網路後再試一次。')}
+      finally{syncing=false}
+      D.close();tab='todo';$('res').className='card ok';$('res').textContent='已回復到最原始版，全部是「未盤點」';render();syncSoon();
+    }catch(x){E.textContent=x.message;b.disabled=$('ic').disabled=false;syT=setTimeout(sync,30000)}
+  };
+  if(!D.open)D.showModal();
+};
 async function sync(){
   if(syncing||!S.sync||!ck||!unlocked)return;
   syncing=true;clearTimeout(syT);let changed=false;
@@ -265,11 +303,10 @@ async function sync(){
     for(let go=true;go;){
       const nos=Object.keys(S.q||{}).slice(0,200),sent=nos.map(no=>S.t[no]);
       const add=await Promise.all(nos.map((no,i)=>seal({no,t:sent[i],d:S.done[no]||S.extra[no]||null})));
-      const r=await fetch(S.sync.url,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({token:S.sync.token,round:S.round,since:S.seq||0,add})});
-      const j=await r.json();if(!j.ok)throw new Error(j.error||'同步失敗');
+      const j=await send(add);
       nos.forEach((no,i)=>{if(S.t[no]===sent[i])delete S.q[no]});
-      for(const v of j.rows){try{if(take(await unseal(v)))changed=true}catch(e){console.warn('有一筆同步資料讀不出來')}}
-      S.seq=j.next;if(!save())break;go=j.next<j.last||Object.keys(S.q||{}).length>0;
+      if(await receive(j))changed=true;
+      if(!save())break;go=j.next<j.last||Object.keys(S.q||{}).length>0;
     }
     syMsg='已同步 '+now().slice(11,16);
   }catch(e){syMsg=e instanceof TypeError?'連不到網路，紀錄先存在手機，會自動重試':'同步沒成功，會自動重試：'+e.message}
@@ -309,13 +346,13 @@ async function unlock(k,raw,fresh){
     const has=new Set(d.items.map(i=>i.no)),done={},extra={...S.extra};
     for(const [no,v] of Object.entries(S.done))(has.has(no)?done:extra)[no]=v;
     for(const no of Object.keys(extra))if(has.has(no)){done[no]=done[no]||extra[no];delete extra[no]}
-    const {t,q,seq,round}=S;
-    S={t,q,seq,round,src:'enc',ver:e.ver,file:d.title,items:d.items,locs:d.locs,done:fresh?{}:done,extra:fresh?{}:extra};index();save();
+    const {t,q,seq,round,base}=S;
+    S={t,q,seq,round,base,src:'enc',ver:e.ver,file:d.title,items:d.items,locs:d.locs,done:fresh?{}:done,extra:fresh?{}:extra};index();save();
   }
   if(JSON.stringify(d.ask||[])!==JSON.stringify(S.ask||[])){S.ask=d.ask||[];save()}
   const people=d.people||[...new Set(d.items.map(i=>i.who))].sort();if(JSON.stringify(people)!==JSON.stringify(S.people)){S.people=people;save()}
   put(localStorage,KKEY,k);put(localStorage,VKEY,await check(raw));put(sessionStorage,SKEY,k+'|'+to64(raw));
-  await useKey(raw);startRound(d.sync);unlocked=true;return '';
+  S.init=d.init||null;await useKey(raw);startRound(d.sync);unlocked=true;return '';
 }
 const pickMe=()=>{const w=get(sessionStorage,WKEY);me=(S.people||[]).includes(w)?w:''};
 $('whoList').onclick=e=>{const b=e.target.closest('[data-p]');if(b){me=b.dataset.p;put(sessionStorage,WKEY,me);render();scrollTo(0,0)}};
