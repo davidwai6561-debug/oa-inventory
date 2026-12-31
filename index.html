@@ -58,7 +58,7 @@ button.w{background:#b45309;color:#fff;border-color:#b45309;font-weight:bold}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v0.9</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v1.0</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
 <section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">這個網頁要用盤點負責人給的 QR Code 開啟。</p>
 <form id="login" hidden><label for="pw">密碼</label><div class="row"><input id="pw" type="password" autocomplete="current-password" autocapitalize="characters"><button class="p s" id="go">登入</button></div><div id="pwErr" role="alert" style="color:#b91c1c"></div></form></section>
@@ -186,7 +186,7 @@ const saveF=()=>put(sessionStorage,FKEY,JSON.stringify(F));
 function fixF(){if(F.ok&&!S.items.some(inF))F={}}
 const cntT=A=>`${A.length} 台，已盤 ${A.filter(i=>S.done[i.no]).length} 台`;
 function drawPick(){
-  $('pkMe').textContent='我是'+me;
+  $('pkMe').textContent='我是 '+me;
   const f=FS.find(a=>a[0]===F.k);$('pkBack').hidden=!f;
   $('pkT').textContent=f?`依${f[1]}盤點`:'請選盤點方式';$('pkS').textContent=f?`請選${f[1]}，點了就會出現清單。`:'';
   if(!f){
@@ -206,7 +206,7 @@ $('pkBack').onclick=()=>{F={};saveF();drawPick();scrollTo(0,0);$('pkT').focus()}
 $('fChg').onclick=()=>{stop();F={};saveF();render();scrollTo(0,0)};
 $('pkChg').onclick=()=>$('chg').click();
 function render(){
-  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是${esc(p)}</button>`).join('');$('init').hidden=!(S.sync&&S.init&&me===S.init.who);$('meName').textContent=me?'我是'+me:'';const pk=has&&!F.ok;if(has)fixF();$('pick').hidden=!pk;if(pk)drawPick();$('app').hidden=!has||pk;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
+  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是 ${esc(p)}</button>`).join('');$('init').hidden=!(S.sync&&S.init&&me===S.init.who);$('meName').textContent=me?'我是 '+me:'';const pk=has&&!F.ok;if(has)fixF();$('pick').hidden=!pk;if(pk)drawPick();$('app').hidden=!has||pk;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
   const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra),I=S.items.filter(inF),fn=I.filter(i=>S.done[i.no]).length;$('fT').textContent=F.k==='all'?allT():F.v;$('fN').textContent=`這個分類已盤 ${fn}／${I.length}`;if(tab==='extra'&&!x.length)tab='todo';
   $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}${x.length?'　清單沒有 '+x.length:''}`;$('pct').style.width=(n/t*100)+'%';
   $('tabs').innerHTML=[['todo','未盤點',I.length-fn],['done','已盤點',fn],['extra','清單沒有',x.length]].filter(a=>a[0]!=='extra'||x.length).map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
