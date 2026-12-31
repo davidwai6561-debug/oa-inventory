@@ -58,11 +58,12 @@ button.w{background:#b45309;color:#fff;border-color:#b45309;font-weight:bold}
 </style>
 </head>
 <body>
-<header><h1>OA 設備盤點 <small>v1.0</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
+<header><h1>OA 設備盤點 <small>v1.1</small></h1><div id="sum">尚未匯入清單</div><div class="bar"><i id="pct"></i></div></header>
 <main>
 <section id="empty" class="card"><div class="big" id="emptyT">請掃盤點用的 QR Code</div><p class="sub" id="emptyS">這個網頁要用盤點負責人給的 QR Code 開啟。</p>
 <form id="login" hidden><label for="pw">密碼</label><div class="row"><input id="pw" type="password" autocomplete="current-password" autocapitalize="characters"><button class="p s" id="go">登入</button></div><div id="pwErr" role="alert" style="color:#b91c1c"></div></form></section>
 <section id="who" class="card" hidden><div class="big">請先選「我是誰」</div><p class="sub">選了之後，盤點紀錄會記下是誰盤的。</p><div id="whoList"></div></section>
+<div class="row" id="xpRow" style="margin:0 0 12px" hidden><button class="p" id="exp">匯出盤點表（Excel）</button></div>
 <section id="pick" class="card" hidden><div class="row" style="align-items:center;margin-top:0"><b id="pkMe"></b><button class="s" id="pkChg">換人</button></div>
 <div class="big" id="pkT" tabindex="-1" style="outline:0"></div><p class="sub" id="pkS"></p><div id="pkBox"></div><button id="pkBack" style="width:100%;margin-top:8px">回上一頁</button></section>
 <section id="app" hidden>
@@ -78,7 +79,7 @@ button.w{background:#b45309;color:#fff;border-color:#b45309;font-weight:bold}
 <div class="row tabs" id="tabs"></div>
 <div class="row"><input id="q" type="search" placeholder="搜尋" aria-label="搜尋"></div>
 <div id="list"></div>
-<div class="row"><button class="p" id="exp">匯出 Excel</button><button id="reset">清空重盤</button></div>
+<div class="row"><button id="reset">清空重盤</button></div>
 </section>
 </main>
 <dialog id="dlg"></dialog>
@@ -97,9 +98,11 @@ function hideNames(items){
 }
 let S={file:'',items:[],done:{},extra:{}}, unlocked=false, me='', tab='todo', stream=null, timer=0, last='', lastAt=0, audio=null;
 try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.items){S=x;if(S.src!=='enc')hideNames(S.items);localStorage.setItem(KEY,JSON.stringify(S))}}catch(e){}
+/* 匯出只在電腦上出現，手機和平板不顯示 */
+const PC=matchMedia('(pointer:fine)').matches&&!/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 let map=new Map();
 const index=()=>{map=new Map(S.items.map(i=>[i.no,i]))};
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert('存檔失敗，請先匯出 Excel：'+e.message);return false}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert('存檔失敗，這一筆沒有記下來：'+e.message);return false}}
 const now=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}/${p(d.getMonth()+1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
 /* 成功：自己做的復古金幣音，一短一長、尾音漸小；失敗（清單沒有、已盤過、掃錯、相機錯誤）：兩聲低音往下「叭叭」 */
 const TONES={ok:[[1175,0,.07],[1760,.07,.5,1]],no:[[466,0,.2],[330,.26,.38]]};
@@ -206,7 +209,7 @@ $('pkBack').onclick=()=>{F={};saveF();drawPick();scrollTo(0,0);$('pkT').focus()}
 $('fChg').onclick=()=>{stop();F={};saveF();render();scrollTo(0,0)};
 $('pkChg').onclick=()=>$('chg').click();
 function render(){
-  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是 ${esc(p)}</button>`).join('');$('init').hidden=!(S.sync&&S.init&&me===S.init.who);$('meName').textContent=me?'我是 '+me:'';const pk=has&&!F.ok;if(has)fixF();$('pick').hidden=!pk;if(pk)drawPick();$('app').hidden=!has||pk;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
+  const has=unlocked&&!!me&&S.items.length>0;$('empty').hidden=unlocked;$('who').hidden=!unlocked||!!me;if(!$('who').hidden)$('whoList').innerHTML=(S.people||[]).map(p=>`<button class="item" data-p="${esc(p)}">我是 ${esc(p)}</button>`).join('');$('init').hidden=!(S.sync&&S.init&&me===S.init.who);$('meName').textContent=me?'我是 '+me:'';const pk=has&&!F.ok;if(has)fixF();$('pick').hidden=!pk;$('xpRow').hidden=!has||!PC;if(pk)drawPick();$('app').hidden=!has||pk;if(!has){$('sum').textContent=unlocked?'請選我是誰':'尚未登入';$('pct').style.width=0;return}
   const n=S.items.filter(i=>S.done[i.no]).length,t=S.items.length,x=Object.keys(S.extra),I=S.items.filter(inF),fn=I.filter(i=>S.done[i.no]).length;$('fT').textContent=F.k==='all'?allT():F.v;$('fN').textContent=`這個分類已盤 ${fn}／${I.length}`;if(tab==='extra'&&!x.length)tab='todo';
   $('sum').textContent=`已盤 ${n}／${t}　未盤 ${t-n}${x.length?'　清單沒有 '+x.length:''}`;$('pct').style.width=(n/t*100)+'%';
   $('tabs').innerHTML=[['todo','未盤點',I.length-fn],['done','已盤點',fn],['extra','清單沒有',x.length]].filter(a=>a[0]!=='extra'||x.length).map(([k,l,c])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l} ${c}</button>`).join('');
@@ -279,10 +282,121 @@ async function build(){
   });
   return wb.outputAsync();
 }
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+/* 填回原本的盤點表：原檔由使用者在自己電腦上選，只在瀏覽器裡讀，不上傳、不改原檔，另外下載一份新的 */
+const XL=['龍潭','南港','內湖','外點'], XN=[['盤點結果',14],['盤點人',18],['盤點時間',20],['盤點備註',30],['列印貼紙',10],['和原表不同',36]], YEL='FFFF00', ORG='F8CBAD';
+const xt=c=>{let v=c.value();if(v&&typeof v==='object'&&typeof v.text==='function')v=v.text();return v==null?'':String(v).trim()};
+const kid=(n,k)=>n&&(n.children||[]).find(x=>x&&x.name===k);
+/* 元件會把「純數字的文字」（例如序號 0012）讀成數字，這裡照原檔改回文字 */
+async function keepText(wb){
+  const X=async n=>{const f=wb._zip.file(n);return f?new DOMParser().parseFromString(await f.async('string'),'text/xml'):null};
+  const ss=await X('xl/sharedStrings.xml');if(!ss)return;
+  const T=[...ss.getElementsByTagName('si')].map(e=>[...e.childNodes].flatMap(x=>x.nodeName==='t'?[x]:x.nodeName==='r'?[...x.getElementsByTagName('t')]:[]).map(x=>x.textContent).join(''));
+  for(const [i,s] of wb.sheets().entries()){
+    const d=await X(`xl/worksheets/sheet${i+1}.xml`);if(!d)continue;
+    for(const c of d.getElementsByTagName('c'))if(c.getAttribute('t')==='s'){const v=T[+c.getElementsByTagName('v')[0].textContent],k=s.cell(c.getAttribute('r'));if(typeof k.value()==='number')k.value(v)}
+  }
+}
+async function fill(buf){
+  let wb;try{wb=await XlsxPopulate.fromDataAsync(buf)}catch(e){throw new Error('這個檔案打不開，請選原本的盤點表（.xlsx）。')}
+  await keepText(wb);
+  if(wb.sheet('盤點摘要'))throw new Error('這是已經填好的盤點表，請選「原本」的那一份。');
+  const W=wb.sheets().filter(s=>s.name().startsWith('ICE'));
+  if(!W.length)throw new Error('這不是原本的盤點表，請選 ICE510資產盤點_2026.xlsx。');
+  const n={total:0,done:0,todo:0,loc:0,sn:0,label:0},seen=new Set(),diffs=[],labels=[];
+  for(const s of W){
+    const h=[...Array(14)].map((_,i)=>xt(s.cell(2,i+1)).replace(/\s/g,''));
+    if(h[1]!=='固定資產編號'||h[5]!=='產品序號確認'||XL.some((l,i)=>!h[8+i].endsWith(l))||h[13]!=='備註')throw new Error(`「${s.name()}」的欄位和原本的盤點表不同，請確認選對檔案。`);
+    const like=(r,k)=>{const c=s.cell(r,k);c._style=undefined;c._styleId=s.cell(r,14)._styleId;return c};
+    XN.forEach(([t,w],i)=>{like(2,15+i).value(t);s.column(15+i).width(w)});
+    s.column(6).width(Math.max(s.column(6).width()||0,30));
+    const end=s.usedRange().endCell().rowNumber();let lastR=2;
+    for(let r=3;r<=end;r++){
+      const no=norm(xt(s.cell(r,2)));if(!no)continue;
+      if(seen.has(no))throw new Error(`原本的盤點表裡 ${no} 出現兩次。`);
+      seen.add(no);lastR=r;n.total++;
+      XN.forEach((_,i)=>like(r,15+i));
+      const put=(k,v)=>s.cell(r,k).value(v||undefined),mark=(k,c)=>s.cell(r,k).style('fill',c);
+      const it=map.get(no),d=S.done[no],note=[];
+      if(!d){n.todo++;put(15,it?'未盤點':'網頁清單沒有這台');mark(15,ORG);continue}
+      n.done++;
+      const sn0=xt(s.cell(r,5)),same=d.sn==null||norm(d.sn)===norm(it?it.sn:sn0),sn=same?sn0:d.sn;
+      put(6,sn);if(!same){n.sn++;note.push(`序號：${sn0||'空白'} → ${sn||'空白'}`);mark(6,YEL)}
+      const was=XL.map((_,i)=>xt(s.cell(r,9+i))),old=XL.filter((_,i)=>was[i]).join('、'),loc=d.loc||'';
+      if(loc!==old){
+        n.loc++;note.push(`位置：${old||'未填'} → ${loc||'未填'}`);
+        const L=loc.split('、'),ok=loc&&L.every(x=>XL.includes(x));
+        /* 沒選位置時不清掉原表的勾，只標黃色 */
+        XL.forEach((l,i)=>{const v=L.includes(l)?was[i]||'V':'';if(!ok)mark(9+i,YEL);else if(v!==was[i]){put(9+i,v);mark(9+i,YEL)}});
+      }
+      ['已盤點',d.by,d.at,d.note,d.label?'需要':'',note.join('\n')].forEach((v,i)=>put(15+i,v));
+      const nm=xt(s.cell(r,3));
+      if(note.length){mark(20,YEL);diffs.push([s.name(),no,nm,note.join('；'),d.by,d.at])}
+      if(d.label){n.label++;labels.push([s.name(),no,nm,sn||sn0,loc,d.by,d.note])}
+    }
+    /* 篩選範圍加寬到新欄位；活頁簿裡的篩選名稱要一起改，Excel 才不會說檔案損毀 */
+    const ref=`$A$2:$T$${lastR}`,af=kid(s._node,'autoFilter')||s._autoFilterNode;
+    if(af){af.attributes.ref=ref.replace(/\$/g,'');for(const d of (kid(wb._node,'definedNames')||{children:[]}).children)if(d.localSheet===s&&d.attributes.name==='_xlnm._FilterDatabase')d.children=[`'${s.name()}'!${ref}`]}
+  }
+  const more=[...Object.keys(S.done),...Object.keys(S.extra)].filter(no=>!seen.has(no));
+  const s=wb.addSheet('盤點摘要',0),rows=[],B=(...v)=>rows.push([v,1]),R=(...v)=>rows.push([v,0]);
+  B('盤點摘要');R('設備總數',n.total);R('已盤點',n.done);R('未盤點',n.todo);R('位置不同',n.loc);R('序號不同',n.sn);R('要印貼紙',n.label);R('匯出時間',now());R('匯出人',me);R();
+  B('和原表不同的設備（黃色標示）');B('工作表','固定資產編號','品名','不同的地方','盤點人','盤點時間');(diffs.length?diffs:[['沒有']]).forEach(x=>R(...x));R();
+  B('需要列印貼紙');B('工作表','固定資產編號','品名','產品序號','設備放置','盤點人','盤點備註');(labels.length?labels:[['沒有']]).forEach(x=>R(...x));
+  if(more.length){R();B('有盤點紀錄、但原表沒有的編號');more.forEach(x=>R(x))}
+  rows.forEach(([v,b],i)=>v.forEach((x,k)=>s.cell(i+1,k+1).value(x===''||x==null?undefined:x).style({fontFamily:'Microsoft JhengHei',fontSize:b?11:10,bold:!!b,verticalAlignment:'top',horizontalAlignment:'left',wrapText:k>2})));
+  [18,20,24,46,18,20,30].forEach((w,i)=>s.column(i+1).width(w));
+  wb.sheets().forEach(x=>x.tabSelected(x===s));wb.activeSheet(s);
+  /* 摘要頁列印：橫式、寬度縮成一頁 */
+  s._sheetPrNode.children.push({name:'pageSetUpPr',attributes:{fitToPage:1},children:[]});s._node.children.push({name:'pageSetup',attributes:{orientation:'landscape',fitToHeight:0},children:[]});
+  wb._node.attributes['xmlns:r']='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  /* 補上元件留下的空白底色設定，其他軟體才讀得進去 */
+  for(const f of (wb.styleSheet()._fillsNode||{children:[]}).children)if(!f.children||!f.children.length)f.children=[{name:'patternFill',attributes:{patternType:'none'},children:[]}];
+  return {blob:await wb.outputAsync(),n,more};
+}
+/* 只記住「檔案在哪裡」，不存內容；瀏覽器不支援時每次重選 */
+const idb=f=>new Promise((ok,no)=>{const r=indexedDB.open('oa-inventory',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onerror=()=>no(r.error);r.onsuccess=()=>{const t=r.result.transaction('f','readwrite'),q=f(t.objectStore('f'));t.oncomplete=()=>{r.result.close();ok(q.result)};t.onerror=t.onabort=()=>{r.result.close();no(t.error)}}});
+const stamp=()=>now().replace(/\D/g,'').slice(0,12).replace(/^(.{8})/,'$1_');
+function xpAsk(err){
+  const D=$('dlg');
+  D.innerHTML=`<div class="big" tabindex="-1" autofocus>請選原本的盤點表</div>${err?`<div class="was" role="alert" style="background:#fee2e2;color:#991b1b">${esc(err)}</div>`:''}<p>請選這台電腦裡的 <b>ICE510資產盤點_2026.xlsx</b>。</p><p class="sub">盤點結果會填進去，另外下載一份新的；原檔不會改到，也不會上傳到網路。選過一次，這台電腦下次就不用再選。</p><div class="row"><button class="p" id="xf">選檔案</button><button id="dc">取消</button></div><div class="row"><button id="xo">沒有原檔，只匯出盤點結果</button></div><input type="file" id="xi" accept=".xlsx" hidden>`;
+  $('dc').onclick=()=>D.close();
+  $('xi').onchange=e=>{if(e.target.files[0])xpRun(e.target.files[0])};
+  $('xf').onclick=async()=>{
+    if(!window.showOpenFilePicker)return $('xi').click();
+    try{const [h]=await showOpenFilePicker({id:'oa-inventory',types:[{description:'Excel 盤點表',accept:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx']}}]});xpRun(await h.getFile(),h)}
+    catch(e){if(e.name!=='AbortError')$('xi').click()}
+  };
+  $('xo').onclick=()=>xpRun(null);
+  if(!D.open)D.showModal();
+}
+async function xpRun(file,h){
+  const D=$('dlg');D.innerHTML='<div class="big" role="status" tabindex="-1" autofocus>處理中，請稍候…</div>';if(!D.open)D.showModal();
+  const stay=e=>e.preventDefault();D.addEventListener('cancel',stay);
+  try{
+    /* 先把大家最新的紀錄抓下來 */
+    if(S.sync){while(syncing)await new Promise(r=>setTimeout(r,100));await sync();
+      if(!syMsg.startsWith('已同步')&&!confirm('現在沒有同步成功，可能少了別人剛盤的紀錄。\n仍要匯出嗎？')){D.close();return}}
+    let name,info='';
+    if(file){
+      let buf;try{buf=await file.arrayBuffer()}catch(e){throw new Error('讀不到原本的盤點表，可能已經移走或改名，請重新選一次。')}
+      const {blob,n,more}=await fill(buf);
+      name=file.name.replace(/\.xlsx$/i,'')+`_${n.todo?'盤點中':'盤點完成'}_${stamp()}.xlsx`;download(blob,name);
+      if(h)try{await idb(s=>s.put(h,'src'))}catch(e){}
+      info=[['設備總數',n.total],['已盤點',n.done],['未盤點',n.todo],['位置不同',n.loc],['序號不同',n.sn],['要印貼紙',n.label]].map(a=>`<span>${a[0]}：</span>${a[1]} 台`).join('<br>')+(more.length?`<br>有 ${more.length} 個編號不在原表，請看「盤點摘要」`:'');
+    }else{name='OA盤點結果_'+me+'_'+stamp().replace('_','')+'.xlsx';download(await build(),name)}
+    D.innerHTML=`<div class="big" tabindex="-1" autofocus>✓ 做好了</div><p>檔案在「下載」：<br><b style="overflow-wrap:anywhere">${esc(name)}</b></p>${info?`<div class="info">${info}</div><p class="sub">使用的原檔：${esc(file.name)}（沒有改到）</p>`:''}<div class="row"><button class="p" id="dc">關閉</button>${file?'<button id="xc">改用別的原檔</button>':''}</div>`;
+    $('dc').onclick=()=>D.close();if(file)$('xc').onclick=()=>xpAsk();
+  }catch(e){xpAsk('沒有匯出：'+e.message)}
+  finally{D.removeEventListener('cancel',stay)}
+}
 $('exp').onclick=async()=>{
-  try{const blob=await build(),name='OA盤點結果_'+me.replace(/那個人$/,'')+'_'+now().replace(/\D/g,'').slice(0,12)+'.xlsx',a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-  }catch(e){alert('匯出失敗：'+e.message)}};
+  stop();
+  try{const h=await idb(s=>s.get('src'));if(h&&(await h.queryPermission({mode:'read'})==='granted'||await h.requestPermission({mode:'read'})==='granted')){
+    let f;try{f=await h.getFile()}catch(e){return xpAsk('找不到上次的盤點表，可能已經移走或改名，請重新選一次。')}
+    return xpRun(f,h)}}catch(e){console.warn(e)}
+  xpAsk();
+};
 /* 同步：每一筆先在手機上加密才送出，雲端只有亂碼。S.t＝每個編號最後修改時間，S.q＝還沒上傳的編號，S.seq＝已經讀到雲端第幾列 */
 let ck=null, syncing=false, syT=0, syMsg='';
 function mark(no){S.t=S.t||{};S.q=S.q||{};S.t[no]=Math.max(Date.now(),(S.t[no]||0)+1,(S.base||0)+1);S.q[no]=1}
@@ -322,7 +436,7 @@ async function send(add){
 async function receive(j){let c=false;for(const v of j.rows){try{if(take(await unseal(v)))c=true}catch(e){console.warn('有一筆同步資料讀不出來')}}S.seq=j.next;return c}
 $('init').onclick=()=>{
   stop();const D=$('dlg'),n=Object.keys(S.done).length+Object.keys(S.extra).length;
-  D.innerHTML=`<div class="big" tabindex="-1" autofocus>回復到最原始版</div><div class="was" style="background:#fee2e2;color:#991b1b">設備資料會回到 Excel 原本的內容，全部變回「未盤點」。<br>所有人的手機都會一起回復，目前有 ${n} 筆盤點紀錄。</div><p class="sub">${S.items.length} 筆設備都會保留。之前的盤點紀錄不會刪除，仍留在雲端；要看的話請先匯出 Excel。</p><label>初始化密碼<input id="ip" type="password" inputmode="numeric" autocomplete="off"></label><div id="ie" role="alert" style="color:#b91c1c;margin-top:8px"></div><div class="row"><button id="io" style="background:#b91c1c;color:#fff;border-color:#b91c1c;font-weight:bold">確定回復</button><button id="ic">取消</button></div>`;
+  D.innerHTML=`<div class="big" tabindex="-1" autofocus>回復到最原始版</div><div class="was" style="background:#fee2e2;color:#991b1b">設備資料會回到 Excel 原本的內容，全部變回「未盤點」。<br>所有人的手機都會一起回復，目前有 ${n} 筆盤點紀錄。</div><p class="sub">${S.items.length} 筆設備都會保留。之前的盤點紀錄不會刪除，仍留在雲端；要看的話請先在電腦匯出盤點表。</p><label>初始化密碼<input id="ip" type="password" inputmode="numeric" autocomplete="off"></label><div id="ie" role="alert" style="color:#b91c1c;margin-top:8px"></div><div class="row"><button id="io" style="background:#b91c1c;color:#fff;border-color:#b91c1c;font-weight:bold">確定回復</button><button id="ic">取消</button></div>`;
   $('ic').onclick=()=>D.close();
   $('io').onclick=async()=>{
     const E=$('ie'),b=$('io');b.disabled=$('ic').disabled=true;E.textContent='處理中…';
